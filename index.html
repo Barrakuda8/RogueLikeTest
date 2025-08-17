@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="ru">
+	<head>
+		<meta charset="utf-8">
+		<meta http-equiv="X-UA-Compatible" content="IE=edge">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<link href="https://fonts.googleapis.com/css?family=Ubuntu:300,400,700&amp;subset=cyrillic" rel="stylesheet">
+		<link href="https://fonts.googleapis.com/css?family=Open+Sans:300,400,700&amp;subset=cyrillic" rel="stylesheet">
+		<link href="https://fonts.googleapis.com/css?family=Roboto:300,400,700&amp;subset=cyrillic" rel="stylesheet">
+		<link href="https://fonts.googleapis.com/css?family=Playfair+Display:400,400i|Tinos:400,400i&amp;subset=cyrillic" rel="stylesheet">
+		<script type="text/javascript" src="jquery-3.6.0.min.js" language="javascript1.1"></script>
+<style>
+* { box-sizing: border-box; }
+body, html { height: 100%; }
+body { background-color: #000000; color: #ffffff; }
+h1 { font-family: "Playfair Display"; font-size: 30px; padding: 10px 0px; margin: 0px; }
+.field-box { border: 2px solid #d0d0d0; float: left; position: relative; }
+.field { position: relative; width: 1000px; height: 600px; }
+.field .tile { position: absolute; width: 25px; height: 25px; background-size: 100%; background-image: url(images/tile-.png); z-index: 5; font-size: 12px;}
+.field .tileW { background-image: url(images/tile-W.png); }
+.field .tileHP { background-image: url(images/tile-HP.png); z-index: 9; }
+.field .tileSW { background-image: url(images/tile-SW.png); z-index: 9; }
+.field .tileE { background-image: url(images/tile-E.png); z-index: 10; }
+.field .tileP { background-image: url(images/tile-P.png); z-index: 10; }
+.field .tile .health { background-color: #ff0000; z-index: 11; position: absolute; left: 0px; top: 0px; height: 3px; }
+.field .tileP .health { background-color: #00ff00; z-index: 11; position: absolute; left: 0px; top: 0px; height: 3px; }
+.inventory-box { border: 2px solid #d0d0d0; float: left; }
+.inventory { position: relative; width: 800px; height: 32px; }
+.cl { clear: both; display: block; }
+header { display: flex; gap: 20px; align-items: center; }
+.header-subblock { display: flex; align-items: center; font-size: 24px; font-weight: 600; gap: 10px; }
+.notification { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 20; background-color: rgba(40, 40, 40, 0.3); display: none; justify-content: center; align-items: center; font-size: 32px; font-weight: 900; }
+</style>
+	</head>
+	<body>
+		<header>
+			<h1>Игровое поле</h1>
+			<div class="header-subblock">Уровень: <span class="level">1</span></div>
+			<div class="header-subblock">Мультиплеер: <input type="checkbox" id="multiplayer"></div>
+		</header>
+		<div class="field-box"><div class="field"></div><div class="notification"></div></div>
+		<div class="cl"></div>
+		<!--h1>Инвентарь</h1>
+		<div class="inventory-box"><div class="inventory"></div></div-->
+		<script>
+
+			/*
+			Пояснения к работе: 
+			1. В рабочей ситуации я бы задал следующие уточняющие вопросы, но так как задание проверочное, 
+			решил лишний раз не беспокоить людей и делать его на основе ответов, которые я считаю наиболее логичными:
+			а) Могут ли комнаты накладываться друг на друга? (нет)
+			б) Могут ли комнаты соприкасаться друг с другом? (исходя из изображения примера в ТЗ, да)
+			в) Должен ли быть размер комнат и их расположение на 100% случайным или можно использовать не до конца случуйную логику? (был выбран второй вариант)
+			2. Оси X и Y начинаются в левом нижнем углу
+			3. Создание комнат реализована через прямоульники, остающиеся после создания комнат, в которых далее создаются новые комнаты. 
+			Таким образом размер возможной комнаты в таком прямоугольнике ограничен, а значит длины сторон комнаты не всегда являются случайными от 3 до 8 клеток, 
+			но тем не менее "случайность" всегда входит в этот промежуток.
+			4. Добавил окончание игры после убийства всех врагов или героев, а также переход на новый уровень с увеличенной скоростью передвижения и атаки врагов в случае победы, 
+			и рестарт текущего уровня в случае поражения.
+			5. Добавил возможность играть с другом.
+			*/
+
+			function getRandom(min, max) {
+				return Math.floor(Math.random() * (max - min + 1) + min)
+			}
+
+			function shuffleArray(array) {
+				for(let i = array.length - 1; i > 0; i--) {
+					let j = Math.floor(Math.random() * (i + 1));
+					[array[i], array[j]] = [array[j], array[i]];
+				}
+			}
+
+			function changeNotification(display, text='') {
+				let block = $('.notification');
+				block.html(text);
+				block.css('display', display ? 'flex' : '');
+				// отключение и включение возможности переключать режим игры
+				$('#multiplayer').css('pointer-events', display ? 'none' : '')
+			}
+
+			class Person {
+				// Герои и враги
+				static defaultHitPower = 10;
+
+				constructor() {
+					this.health = 100;
+					this.hitPower = Person.defaultHitPower;
+				}
+
+				updateHealth() {
+					// при перемещении и изменении ХП сущностей полностью заменяет шкалу здоровья
+					this.cell.element.html(`<div class="health" style="width: ${this.health}%;">`);
+				}
+
+				loseHealth(health) {
+					this.health = Math.max(0, this.health - health);
+					if(this.health == 0) {
+						this.die();
+					} else {
+						this.updateHealth();
+					}
+				}
+
+				restoreHealth(health) {
+					this.health = Math.min(100, this.health + health);
+					this.updateHealth();
+				}
+
+				move(direction) {
+					let x = this.cell.x;
+					let y = this.cell.y;
+					// проверка не выходит ли шаг за пределы карты
+					switch(direction) {
+						case 'left':
+							if(--x < 0) {
+								return;
+							}
+							break;
+						case 'right':
+							if(++x >= Field.width) {
+								return;
+							}
+							break;
+						case 'bottom':
+							if(--y < 0) {
+								return;
+							}
+							break;
+						case 'top':
+							if(++y >= Field.height) {
+								return;
+							}
+							break;
+					}
+					
+					// проверка нет ли стены или другой сущности на клетке назначения
+					let nextCell = this.cell.field.layout[x][y];
+					if(nextCell.wall || nextCell.person !== null) {
+						return;
+					}
+
+					// перемещение сущности
+					this.cell.removePerson();
+					nextCell.addPerson(this);
+				}
+
+				attack() {
+					let personType = this.constructor.name;
+					const currentX = this.cell.x;
+					const currentY = this.cell.y;
+
+					// нахождение всех возможных вариантов координат клеток для атаки
+					let xs = [currentX];
+					let ys = [currentY];
+					if(currentX != 0) {xs.push(currentX - 1)}
+					if(currentX != Field.width - 1) {xs.push(currentX + 1)}
+					if(currentY != 0) {ys.push(currentY - 1)}
+					if(currentY != Field.height - 1) {ys.push(currentY + 1)}
+
+					let attacked = false;
+
+					// проверка всех соседних клеток на наличие сущностей и атака их
+					for(let x of xs) {
+						for(let y of ys) {
+							if(x != currentX || y != currentY) {
+								let cell = this.cell.field.layout[x][y];
+								let person = cell.person;
+								if(person !== null && person.constructor.name != personType) {
+									person.loseHealth(this.hitPower);
+									attacked = true;
+								}
+							}
+						}
+					}
+					
+					// переменная для понимания, нужно ли врагам останавливаться для дальнейшей атаки
+					return attacked;
+				}
+
+				deactivate() {
+					// метод для ручного вывода сущности из игры
+					this.cell.removePerson();
+				}
+
+				die() {
+					// метод пустышка для корректной работы метода loseHealth
+				}
+			}
+
+			class Hero extends Person {
+				static className = 'tileP';
+				static potionHeal = 10;
+				static swordBuff = 10;
+				static instancesCount = 0; // переменная для понимания остался ли второй игрок при смерти первого
+
+				constructor(isSecondHero=false) {
+					super();
+					this.isSecondHero = isSecondHero;
+					Hero.instancesCount++;
+				}
+
+				move(direction) {
+					super.move(direction);
+					let cell = this.cell;
+
+					// проверка клетки на зелья и мечи
+					if(cell.potion) {
+						this.restoreHealth(Hero.potionHeal);
+						cell.removePotion();
+					} else if(cell.sword) {
+						this.hitPower += Hero.swordBuff;
+						cell.removeSword();
+					}
+				}
+
+				die() {
+					// окончание игры после смерти последнего игрока или обеспечение отключения управления выбывшему игроку
+					if(--Hero.instancesCount == 0) {
+						this.cell.field.game.gameOver();
+					} else {
+						if(this.isSecondHero) {
+							this.cell.field.secondHero = null;
+						} else {
+							this.cell.field.firstHero = null;
+						}
+					}
+					this.deactivate();
+				}
+			}
+
+			class Enemy extends Person {
+				static className = 'tileE';
+				static allInstances = []; // переменная для обеспечения очистки всех интервалов после игры
+				static defaultSpeed = 1000;
+
+				constructor(level) {
+					super();
+					Enemy.allInstances.push(this);
+					this.isMoving = false;
+					this.isDead = false;
+					this.speed = Enemy.defaultSpeed - Math.min(level * 100, 900);
+					this.attackTimeout;
+					this.startMoving();
+				}
+
+				move(direction) {
+					super.move(direction);
+					this.attack();
+				}
+
+				attack() {
+					let attacked = super.attack();
+					// зацикливание атаки при наличии примыкающего врага или продолжение движения при его отсутствии
+					if(attacked) {
+						this.stopMoving();
+						this.attackTimeout = window.setTimeout(() => {
+							this.attack();
+						}, this.speed)
+					} else if(!this.isMoving && !this.isDead) {
+						this.startMoving();
+					}
+				}
+
+				startMoving() {
+					this.isMoving = true;
+					// обеспечение постоянного движения врага в случайных направлениях 
+					// (периодическое движение в стены обдумано и оставлено, как есть, специально)
+					this.moveInterval = window.setInterval(() => {
+						let directions = ['left', 'right', 'bottom', 'top'];
+						shuffleArray(directions);
+						this.move(directions[0]);
+					}, this.speed);
+				}
+
+				stopMoving() {
+					window.clearInterval(this.moveInterval);
+					this.isMoving = false;
+				}
+
+				deactivate() {
+					// метод для ручного вывода врага из игры
+					this.stopMoving();
+					window.clearTimeout(this.attackTimeout);
+					this.isDead = true;
+					super.deactivate();
+				}
+
+				die() {
+					Enemy.allInstances.splice(Enemy.allInstances.indexOf(this), 1);
+					// если враг был последним, то уровень пройден
+					if(Enemy.allInstances.length == 0) {
+						this.cell.field.game.levelCleared();
+					}
+					this.deactivate();
+				}
+			}
+
+			class Cell {
+				// клетки поля. к ним осуществляется привязка зелий, мечей и сущностей
+				static size = 25;
+				static personData = {
+					'Hero': Hero,
+					'Enemy': Enemy
+				}
+
+				constructor(x, y, wall, field) {
+					this.x = x;
+					this.y = y;
+					this.wall = wall;
+					this.field = field;
+					this.potion = false;
+					this.sword = false;
+					this.person = null;
+					
+					// сначала все клетки создаются стенами и очищаются потом при необходимости
+					const tileId = `tile-${x}-${y}`;
+					$(`.field`).append(`<div class="tile tileW" style="left: ${x * Cell.size}px; bottom: ${y * Cell.size}px;" id="${tileId}"></div>`);
+					this.element = $(`#${tileId}`);
+				}
+
+				// в принципе можно было бы следущие методы объединить в один, но так, мне кажется, читабельнее
+
+				removeWall() {
+					this.wall = false;
+					this.element.removeClass('tileW');
+				}
+
+				addPotion() {
+					this.potion = true;
+					this.element.addClass('tileHP');
+				}
+
+				removePotion() {
+					this.potion = false;
+					this.element.removeClass('tileHP');
+				}
+
+				addSword() {
+					this.sword = true;
+					this.element.addClass('tileSW');
+				}
+
+				removeSword() {
+					this.sword = false;
+					this.element.removeClass('tileSW');
+				}
+
+				addPerson(person) {
+					this.person = person;
+					this.person.cell = this;
+					const personClass = Cell.personData[person.constructor.name]; // так как метод универсальный для обоих видов сущностей, ...
+					this.element.addClass(personClass.className); // получение нужного css класса реализовано через статическое свойство класса сущности
+					this.person.updateHealth();
+				}
+
+				removePerson() {
+					const personClass = Cell.personData[this.person.constructor.name];
+					this.element.removeClass(personClass.className);
+					this.element.html('');
+					this.person = null;
+				}
+			}
+
+			class Rectangle {
+				// прямоугольники, используются при генерации поля
+				constructor(left, right, bottom, top, bordersLeft, bordersRight, bordersBottom, bordersTop) {
+					this.left = left;
+					this.right = right;
+					this.bottom = bottom;
+					this.top = top;
+					
+					this.bordersLeft = bordersLeft;
+					this.bordersRight = bordersRight;
+					this.bordersBottom = bordersBottom;
+					this.bordersTop = bordersTop;
+				}
+
+				horizontalLength() {
+					return this.right - this.left;	
+				}
+
+				verticalLength() {
+					return this.top - this.bottom;
+				}
+			}
+
+			class Field {
+				static width = 40;
+				static height = 24;
+				static minRoomLength = 3;
+				static maxRoomLength = 8;
+				static minCorridors = 3;
+				static maxCorridors = 5;
+				static minRooms = 5;
+				static maxRooms = 10;
+				static potions = 10;
+				static swords = 2;
+				static enemies = 10;
+
+				constructor(game) {
+					this.game = game;
+					this.layout = {}; // по сути само поле
+					this.firstHero = new Hero();
+
+					// свойства, используемые при генерации поля
+					this.emptyCells = [];
+					this.availableRectangles = {};
+					this.rectangleId = 1;
+					this.horizontalCorridors = [];
+					this.verticalCorridors = [];
+
+					// генерация поля
+					this.generateWalls();
+					this.generateCorridors(true);
+					this.generateCorridors(false);
+					this.generateRooms();
+					
+					// наполнение поля
+					shuffleArray(this.emptyCells);
+					this.addPotions();
+					this.addSwords();
+					this.addEnemies();
+					this.addHero(this.firstHero);
+
+					if(game.multiplayer) {
+						this.secondHero = new Hero(true);
+						this.addHero(this.secondHero);
+					}
+				}
+
+				removeWall(x, y) {
+					this.layout[x][y].removeWall();
+					const coords = `${x}-${y}`;
+					// добавление в "пустые клетки" для последующего наполнения поля
+					if(!this.emptyCells.includes(coords)) {
+						this.emptyCells.push(coords);
+					}
+				}
+
+				checkCorridors(start, end, corridors) {
+					// метод для проверки проходит ли через прямоугольник коридор
+					for(let i = start; i <= end; i++) {
+						if(corridors.includes(i)) {
+							return true;
+						}
+					}
+					return false
+				}
+
+				addRectangle(left, right, bottom, top, bordersLeft, bordersRight, bordersBottom, bordersTop) {
+					// проверка, есть ли на границах прямоугольника хотя бы одна комната
+					let check = bordersLeft.length > 0 || bordersRight.length > 0 || bordersBottom.length > 0 || bordersTop.length > 0;
+
+					// если нет комнат на границах прямоугольника, проводится проверка, проходит ли через прямоугольник хоть один коридор
+					if(!check) {
+						check = this.checkCorridors(left, right, this.verticalCorridors);
+
+						if(!check) {
+							check = this.checkCorridors(bottom, top, this.horizontalCorridors);
+						}
+					}
+
+					// если обеспечено соединение прямоугольника с системой комнат и коридоров, то он добавляется в доступные для размещения новой комнаты
+					if(check) {
+						this.availableRectangles[++this.rectangleId] = new Rectangle(
+							left, right, bottom, top, 
+							bordersLeft, bordersRight, bordersBottom, bordersTop
+						);
+					}
+				}
+
+				generateWalls() {
+					// создание клеток поля (изначально все клетки - стены)
+					for(let x = 0; x < Field.width; x++) {
+						let row = {};
+						for(let y = 0; y < Field.height; y++) {
+							row[y] = new Cell(x, y, true, this);
+						}
+						this.layout[x] = row;
+					}
+				}
+
+				generateCorridors(horizontal) {
+					const quantity = getRandom(Field.minCorridors, Field.maxCorridors);
+					let steps = []; // рандомизация расположения коридоров происходит через пространства (шаги) между ними
+					let total = (horizontal ? Field.height : Field.width) - quantity;
+					const maxStep = horizontal ? 8 : 12; // минимизация вероятности появления слишком больших щагов между коридорами
+
+					// генерация шагов
+					for(let i = quantity; i >= 1; i--) {
+						const newStep = getRandom(1, Math.min(total - i - 1, maxStep));
+						steps.push(newStep);
+						total -= newStep;
+					}
+					steps.push(total);
+
+					shuffleArray(steps);
+
+					// создание коридоров
+					let currentCoord = -1;
+					let corridors = horizontal ? this.horizontalCorridors : this.verticalCorridors; // добавление "продольной" координаты коридора в соответствующий массив необходимо для последующей проверки прохождения коридоров через прямоугольники
+					steps.pop();
+					for(let step of steps) {
+						currentCoord += step + 1;
+						corridors.push(currentCoord);
+						for(let i = 0; i < (horizontal ? Field.width : Field.height); i++) {
+							const params = horizontal ? [i, currentCoord] : [currentCoord, i];
+							this.removeWall(...params);
+						}
+					}
+				}
+
+				generateRoom(currentRectangle) {
+					const width = getRandom(Field.minRoomLength, Math.min(currentRectangle.horizontalLength(), Field.maxRoomLength));
+					const startX = getRandom(currentRectangle.left, currentRectangle.right - width);
+					const endX = startX + width;
+
+					const height = getRandom(Field.minRoomLength, Math.min(currentRectangle.verticalLength(), Field.maxRoomLength));
+					const startY = getRandom(currentRectangle.bottom, currentRectangle.top - height);
+					const endY = startY + height;
+
+					// проверка, что гипотетическая комната контактирует либо с коридором, либо с другой комнатой
+					let check = false;
+					for(let x = startX; x < endX; x++) {
+						if(
+							this.verticalCorridors.includes(x) || 
+							(startY == currentRectangle.bottom && currentRectangle.bordersBottom.includes(x)) || 
+							(endY == currentRectangle.top && currentRectangle.bordersTop.includes(x))
+						) {
+							check = true;
+							break;
+						}
+					}
+
+					if(!check) {
+						for(let y = startY; y < endY; y++) {
+							if(
+								this.horizontalCorridors.includes(y) || 
+								(startX == currentRectangle.left && currentRectangle.bordersLeft.includes(y)) || 
+								(endX == currentRectangle.right && currentRectangle.bordersRight.includes(y))
+							) {
+								check = true;
+								break;
+							}
+						}
+					}
+
+					// если комната прошла проверку, то она создаётся, если нет, то генерируется новая гипотетическая комната
+					if(check) {
+						for(let x = startX; x < endX; x++) {
+							for(let y = startY; y < endY; y++) {
+								this.removeWall(x, y);
+							}
+						}
+						return [width, startX, endX, height, startY, endY];
+					} else {
+						// строчкой ниже можно проверить, что комнаты пересоздаются не так часто 
+						// (с учётом того, что во всех используемых прямоугольниках есть доступ к уже существующей сети коридоров и комнат), 
+						// почему такой подход и был сочтён удовлетворительным
+						// console.log(currentRectangle.left, currentRectangle.bottom)
+						return this.generateRoom(currentRectangle);
+					}
+				}
+
+				generateRooms() {
+					const quantity = getRandom(Field.minRooms, Field.maxRooms);
+					this.availableRectangles[this.rectangleId] = new Rectangle(0, Field.width - 1, 0, Field.height - 1, [], [], [], []); // изначально у нас один доступный прямоугольник - всё поле
+
+					for(let i = 1; i <= quantity; i++) {
+						// выбирается случайный прямоугольник из доступных для расположения в нём комнаты
+						const keys = Object.keys(this.availableRectangles);
+						if(keys.length != 1) {
+							shuffleArray(Object.keys(this.availableRectangles));
+						}
+						const currentRectangle = this.availableRectangles[keys[0]];
+
+						// генерируется комната
+						const [width, startX, endX, height, startY, endY] = this.generateRoom(currentRectangle);
+
+						// определются новые возможные прямоугольники, оставшиеся вокруг созданной комнаты
+						const availableLeft = startX - currentRectangle.left >= Field.minRoomLength; 
+						const availableRight = currentRectangle.right - endX >= Field.minRoomLength; 
+						const availableBottom = startY - currentRectangle.bottom >= Field.minRoomLength; 
+						const availableTop = currentRectangle.top - endY >= Field.minRoomLength;
+
+						// определяются "продольные" координаты линий сторон (x для лева и права, y для верха и низа)
+						// в данном случае определяются одинаковые для нижнего и верхнего прямоугольников
+						let left = currentRectangle.left;
+						let right = currentRectangle.right;
+
+						if(availableBottom) {
+							// проверяются доступы к системе комнат и коридоров
+							const bordersLeft = currentRectangle.bordersLeft.filter(a => startY >= a >= currentRectangle.bottom);
+							const bordersRight = currentRectangle.bordersRight.filter(a => startY >= a >= currentRectangle.bottom);
+							const bordersBottom = currentRectangle.bordersBottom;
+							const bordersTop = [];
+							for(let i = startX; i <= endX; i++) {
+								bordersTop.push(i);
+							}
+
+							// определяются недостающие "продольные" координаты линий сторон
+							const bottom = currentRectangle.bottom;
+							const top = startY;
+
+							// создаётся новый прямоугольник (или не создаётся, если не проходит дальнейшие проверки)
+							this.addRectangle(left, right, bottom, top, bordersLeft, bordersRight, bordersBottom, bordersTop);
+						}
+
+						// следующие 3 блока по структуре такие же, как и предыдущий, но я считаю, что код в них достаточно разный, чтобы не выносить его в отдельный общий метод
+						if(availableTop) {
+							const bordersLeft = currentRectangle.bordersLeft.filter(a => currentRectangle.top >= a >= endY);
+							const bordersRight = currentRectangle.bordersRight.filter(a => currentRectangle.top >= a >= endY);
+							const bordersTop = currentRectangle.bordersTop;
+							const bordersBottom = [];
+							for(let i = startX; i <= endX; i++) {
+								bordersBottom.push(i);
+							}
+
+							const bottom = endY;
+							const top = currentRectangle.top;
+							
+							this.addRectangle(left, right, bottom, top, bordersLeft, bordersRight, bordersBottom, bordersTop);
+						}
+
+						// а тут определяются одинаковые "продольные" координаты для левого и правого блоков
+						const bottom = availableBottom ? startY : currentRectangle.bottom;
+						const top = availableTop ? endY : currentRectangle.top;
+
+						if(availableLeft) {
+							const bordersLeft = currentRectangle.bordersLeft.filter(
+								a => 
+								availableTop ? endY : currentRectangle.top 
+								>= a >= 
+								availableBottom ? startY : currentRectangle.bottom
+							);
+							const bordersTop = availableTop ? [] : currentRectangle.bordersTop.filter(a => startX >= a >= currentRectangle.left);
+							const bordersBottom =  availableBottom ? [] : currentRectangle.bordersBottom.filter(a => startX >= a >= currentRectangle.left);
+							const bordersRight = [];
+							for(let i = startY; i <= endY; i++) {
+								bordersRight.push(i);
+							}
+
+							left = currentRectangle.left;
+							right = startX;
+
+							this.addRectangle(left, right, bottom, top, bordersLeft, bordersRight, bordersBottom, bordersTop);
+						}
+
+						if(availableRight) {
+							const bordersRight = currentRectangle.bordersRight.filter(
+								a => 
+								availableTop ? endY : currentRectangle.top 
+								>= a >= 
+								availableBottom ? startY : currentRectangle.bottom
+							);
+							const bordersTop = availableTop ? [] : currentRectangle.bordersTop.filter(a => currentRectangle.right >= a >= endX);
+							const bordersBottom =  availableBottom ? [] : currentRectangle.bordersBottom.filter(a => currentRectangle.right >= a >= endX);
+							const bordersLeft = [];
+							for(let i = startY; i <= endY; i++) {
+								bordersLeft.push(i);
+							}
+
+							left = endX;
+							right = currentRectangle.right;
+
+							this.addRectangle(left, right, bottom, top, bordersLeft, bordersRight, bordersBottom, bordersTop);
+						}
+
+						// прямоугольник-родитель больше недоступен для размещения новой комнаты
+						delete this.availableRectangles[keys[0]];
+					}
+				}
+
+				getEmptyCell() {
+					// так как в массиве "пустых клеток" клетки хранятся в формате строки, тут происходит получение координат клетки, а потом и самой клетки
+					const cellId = this.emptyCells.shift();
+					const coords = cellId.split('-');
+					const x = parseInt(coords[0]);
+					const y = parseInt(coords[1]);
+					return this.layout[x][y];
+				}
+
+				addPotions() {
+					for(let i = 0; i < Field.potions; i++) {
+						let cell = this.getEmptyCell();
+						cell.addPotion();
+					}
+				}
+
+				addSwords() {
+					for(let i = 0; i < Field.swords; i++) {
+						let cell = this.getEmptyCell();
+						cell.addSword();
+					}
+				}
+
+				addEnemies() {
+					let quantity = Field.enemies;
+					// при игре вдвоём я решил сделать двойное количество монстров. зелья и мечи не трогал, но с ними тоже можно что-то придумать
+					if(this.game.multiplayer) {
+						quantity *= 2;
+					}
+					for(let i = 0; i < quantity; i++) {
+						let cell = this.getEmptyCell();
+						cell.addPerson(new Enemy(this.game.level));
+					}
+				}
+
+				addHero(hero) {
+					let cell = this.getEmptyCell();
+					cell.addPerson(hero);
+				}
+
+				deactivateEnemies() {
+					// очистка поля от врагов после смерти всех игроков и рестарта уровня
+					for(let enemy of Enemy.allInstances) {
+						enemy.deactivate();
+					}
+					Enemy.allInstances = [];
+				}
+			}
+
+			class Game {
+
+				constructor() {
+					this.level = 1;
+					this.multiplayer = false;
+				}
+
+				generateField() {
+					$('.field').html('');
+					this.field = new Field(this);
+				}
+
+				init() {
+					this.generateField();
+				}
+
+				nextLevel() {
+					$('.level').html(++this.level);
+					this.generateField();
+				}
+
+				levelCleared() {
+					Hero.instancesCount = 0;
+					changeNotification(true, 'Level cleared');
+					window.setTimeout(() => {
+						changeNotification(false);
+						this.nextLevel();
+					}, 5000)
+				}
+
+				gameOver() {
+					Hero.instancesCount = 0;
+					this.field.deactivateEnemies();
+					changeNotification(true, 'Game over');
+					window.setTimeout(() => {
+						changeNotification(false);
+						this.generateField();
+					}, 5000)
+				}
+
+				changeMultiplayer(value) {
+					this.multiplayer = value;
+					this.gameOver();
+				}
+			}
+
+			var game = new Game();
+			game.init();
+
+			// определение кнопок управления для первого игрока (или единственного)
+			let heroAttackKey = 32;
+			let heroMoveKeys = [65, 68, 83, 87];
+			let heroMoveKeysData = {
+				65: 'left',
+				68: 'right',
+				83: 'bottom',
+				87: 'top',
+			}
+
+			// определение кнопок управления для второго игрока
+			let secondHeroAttackKey = 17;
+			let secondHeroMoveKeys = [37, 39, 40, 38];
+			let secondHeroMoveKeysData = {
+				37: 'left',
+				39: 'right',
+				40: 'bottom',
+				38: 'top',
+			}
+
+			// обеспечение управления героями
+			$(document).on('keydown', (e) => {
+				const keyCode = e.keyCode;
+
+				if(game.field.firstHero !== null) {
+					if(heroMoveKeys.includes(keyCode)) {
+						game.field.firstHero.move(heroMoveKeysData[keyCode]);
+					}
+					if(keyCode == heroAttackKey) {
+						game.field.firstHero.attack();
+					}
+				}
+
+				if(game.multiplayer && game.field.secondHero !== null) {
+					if(secondHeroMoveKeys.includes(keyCode)) {
+						e.preventDefault();
+						game.field.secondHero.move(secondHeroMoveKeysData[keyCode]);
+					}
+					if(keyCode == secondHeroAttackKey) {
+						game.field.secondHero.attack();
+					}
+				}
+			})
+
+			// переключение количества игроков
+			$('#multiplayer').on('change', (e) => {
+				game.changeMultiplayer(e.target.checked);
+				e.target.blur();
+			})
+		</script>
+	</body>
+</html>
